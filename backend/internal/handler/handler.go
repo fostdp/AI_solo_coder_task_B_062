@@ -10,6 +10,7 @@ import (
 
 	"gas-drainage-system/internal/database"
 	"gas-drainage-system/internal/data_collector"
+	"gas-drainage-system/internal/emergency_simulator"
 	"gas-drainage-system/internal/models"
 	"gas-drainage-system/internal/network_optimizer"
 
@@ -17,14 +18,15 @@ import (
 )
 
 type Handler struct {
-	db   *database.DB
-	hub  *Hub
-	coll *data_collector.DataCollector
-	opt  *network_optimizer.NetworkOptimizer
+	db    *database.DB
+	hub   *Hub
+	coll  *data_collector.DataCollector
+	opt   *network_optimizer.NetworkOptimizer
+	emerg *emergency_simulator.EmergencySimulator
 }
 
-func NewHandler(db *database.DB, hub *Hub, coll *data_collector.DataCollector, opt *network_optimizer.NetworkOptimizer) *Handler {
-	return &Handler{db: db, hub: hub, coll: coll, opt: opt}
+func NewHandler(db *database.DB, hub *Hub, coll *data_collector.DataCollector, opt *network_optimizer.NetworkOptimizer, emerg *emergency_simulator.EmergencySimulator) *Handler {
+	return &Handler{db: db, hub: hub, coll: coll, opt: opt, emerg: emerg}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -40,6 +42,17 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/data/borehole", h.handlePostBoreholeData)
 	mux.HandleFunc("POST /api/data/pump-station", h.handlePostPumpStationData)
 	mux.HandleFunc("POST /api/data/borehole/batch", h.handlePostBoreholeDataBatch)
+	mux.HandleFunc("GET /api/borehole-predictions", h.handleGetBoreholePredictions)
+	mux.HandleFunc("GET /api/pump-rul-predictions", h.handleGetRULPredictions)
+	mux.HandleFunc("POST /api/data/pump-health", h.handlePostPumpHealthData)
+	mux.HandleFunc("GET /api/power/summary", h.handleGetPowerSummary)
+	mux.HandleFunc("GET /api/power/stations", h.handleGetPowerStations)
+	mux.HandleFunc("GET /api/emergency/scenarios", h.handleGetEmergencyScenarios)
+	mux.HandleFunc("POST /api/emergency/scenarios", h.handleCreateEmergencyScenario)
+	mux.HandleFunc("GET /api/emergency/scenarios/{id}/steps", h.handleGetScenarioSteps)
+	mux.HandleFunc("POST /api/emergency/scenarios/{id}/drill", h.handleStartDrill)
+	mux.HandleFunc("GET /api/emergency/drills", h.handleGetDrillRecords)
+	mux.HandleFunc("GET /api/emergency/active-drill", h.handleGetActiveDrill)
 	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, r *http.Request) {
 		ServeWs(h.hub, w, r)
 	})
@@ -342,4 +355,159 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+func (h *Handler) handleGetBoreholePredictions(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	predictions, err := h.db.GetBoreholePredictions(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, predictions)
+}
+
+func (h *Handler) handleGetRULPredictions(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	predictions, err := h.db.GetRULPredictions(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, predictions)
+}
+
+func (h *Handler) handlePostPumpHealthData(w http.ResponseWriter, r *http.Request) {
+	var data models.PumpHealthData
+	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+		http.Error(w, fmt.Sprintf("invalid request body: %v", err), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := h.db.StorePumpHealthData(ctx, data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, data)
+}
+
+func (h *Handler) handleGetPowerSummary(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	summary, err := h.db.GetPowerSummary(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (h *Handler) handleGetPowerStations(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	stations, err := h.db.GetGasPowerStations(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, stations)
+}
+
+func (h *Handler) handleGetEmergencyScenarios(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	scenarios, err := h.emerg.GetScenarios(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, scenarios)
+}
+
+func (h *Handler) handleCreateEmergencyScenario(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name          string `json:"name"`
+		ScenarioType  string `json:"scenario_type"`
+		Description   string `json:"description"`
+		EpicenterType string `json:"epicenter_type"`
+		EpicenterID   int    `json:"epicenter_id"`
+		Severity      string `json:"severity"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("invalid request body: %v", err), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	scenario, err := h.emerg.CreateScenario(ctx, req.Name, req.ScenarioType, req.Description, req.EpicenterType, req.EpicenterID, req.Severity)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, scenario)
+}
+
+func (h *Handler) handleGetScenarioSteps(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil {
+		http.Error(w, "invalid scenario id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	steps, err := h.emerg.GetScenarioSteps(ctx, id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, steps)
+}
+
+func (h *Handler) handleStartDrill(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil {
+		http.Error(w, "invalid scenario id", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		DrillName string `json:"drill_name"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	if req.DrillName == "" {
+		req.DrillName = fmt.Sprintf("应急演练-%d", id)
+	}
+	ctx := r.Context()
+	drill, err := h.emerg.StartDrill(ctx, id, req.DrillName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, drill)
+}
+
+func (h *Handler) handleGetDrillRecords(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	records, err := h.emerg.GetDrillRecords(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, records)
+}
+
+func (h *Handler) handleGetActiveDrill(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	drill, err := h.emerg.GetActiveDrill(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, drill)
 }

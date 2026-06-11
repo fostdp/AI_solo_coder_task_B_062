@@ -12,11 +12,15 @@ import (
 	"time"
 
 	"gas-drainage-system/internal/alarm_monitor"
+	"gas-drainage-system/internal/borehole_tuner"
 	"gas-drainage-system/internal/command_dispatcher"
 	"gas-drainage-system/internal/data_collector"
 	"gas-drainage-system/internal/database"
+	"gas-drainage-system/internal/emergency_simulator"
+	"gas-drainage-system/internal/gas_power_linker"
 	"gas-drainage-system/internal/handler"
 	"gas-drainage-system/internal/network_optimizer"
+	"gas-drainage-system/internal/pump_predictor"
 )
 
 func main() {
@@ -66,7 +70,21 @@ func main() {
 	monitor := alarm_monitor.NewAlarmMonitor(db, hub, 1*time.Minute)
 	go monitor.Start(context.Background())
 
-	h := handler.NewHandler(db, hub, collector, optimizer)
+	bhTuner := borehole_tuner.NewBoreholeTuner(db, hub, 5*time.Minute)
+	go bhTuner.Start(context.Background())
+
+	pumpPred := pump_predictor.NewPumpPredictor(db, hub, 5*time.Minute)
+	go pumpPred.Start(context.Background())
+
+	powerLinker := gas_power_linker.NewGasPowerLinker(db, hub, 30*time.Second)
+	go powerLinker.Start(context.Background())
+
+	emergSim := emergency_simulator.NewEmergencySimulator(db, hub, dispatcher)
+	if err := emergSim.LoadGraph(context.Background()); err != nil {
+		log.Printf("Failed to load pipeline graph: %v", err)
+	}
+
+	h := handler.NewHandler(db, hub, collector, optimizer, emergSim)
 
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)

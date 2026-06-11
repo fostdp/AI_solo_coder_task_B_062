@@ -27,6 +27,11 @@
                 <span class="kpi-value" id="kpi-pump-eff">--</span>
                 <span class="kpi-unit">%</span>
             </div>
+            <div class="kpi-card kpi-power">
+                <span class="kpi-label">发电功率</span>
+                <span class="kpi-value" id="kpi-power-kw">--</span>
+                <span class="kpi-unit">kW</span>
+            </div>
         </div>
     </header>
     <main>
@@ -66,12 +71,106 @@
         <div id="opt-content"></div>
         <button id="opt-apply-btn" class="btn-primary">下发调控指令</button>
     </div>
+    <div id="prediction-panel" class="hidden">
+        <div class="opt-header">
+            <h3>钻孔衰减预测</h3>
+            <button id="pred-close">&times;</button>
+        </div>
+        <div id="pred-content"></div>
+    </div>
+    <div id="maintenance-panel" class="hidden">
+        <div class="opt-header">
+            <h3>泵站预测性维护</h3>
+            <button id="maint-close">&times;</button>
+        </div>
+        <div id="maint-content"></div>
+    </div>
+    <div id="power-panel" class="hidden">
+        <div class="opt-header">
+            <h3>瓦斯发电联动</h3>
+            <button id="power-close">&times;</button>
+        </div>
+        <div class="power-dashboard">
+            <div class="power-gauges">
+                <div class="gauge-container">
+                    <canvas id="gauge-power" height="180"></canvas>
+                </div>
+                <div class="gauge-container">
+                    <canvas id="gauge-energy" height="180"></canvas>
+                </div>
+            </div>
+            <div class="power-summary-row">
+                <div class="power-stat"><span class="ps-label">可用瓦斯流量</span><span class="ps-value" id="power-flow-value">--</span><span class="ps-unit">m³/min</span></div>
+                <div class="power-stat"><span class="ps-label">平均浓度</span><span class="ps-value" id="power-conc-value">--</span><span class="ps-unit">%</span></div>
+            </div>
+            <div id="power-station-list"></div>
+        </div>
+    </div>
+    <div id="emergency-panel" class="hidden">
+        <div class="opt-header">
+            <h3>应急停机演练</h3>
+            <button id="emerg-close">&times;</button>
+        </div>
+        <div class="emergency-content">
+            <div class="em-section">
+                <h4>创建应急场景</h4>
+                <div class="em-create-form">
+                    <select id="em-scenario-type">
+                        <option value="pipeline_leak">管网泄漏</option>
+                        <option value="pump_failure">泵站故障</option>
+                        <option value="gas_over_concentration">瓦斯超限</option>
+                    </select>
+                    <select id="em-epicenter-type">
+                        <option value="pump_station">泵站</option>
+                        <option value="borehole">钻孔</option>
+                        <option value="pipeline">管道</option>
+                    </select>
+                    <select id="em-epicenter-id">
+                        <option value="1">1号泵站</option>
+                        <option value="2">2号泵站</option>
+                        <option value="3">3号泵站</option>
+                    </select>
+                    <select id="em-severity">
+                        <option value="high">高</option>
+                        <option value="critical">紧急</option>
+                    </select>
+                    <button id="em-create-btn" class="btn-sm btn-primary-sm">创建场景</button>
+                </div>
+            </div>
+            <div class="em-section">
+                <h4>场景列表</h4>
+                <div id="emergency-scenario-list"></div>
+            </div>
+            <div class="em-section">
+                <h4>停机步骤</h4>
+                <div id="emergency-steps-list"></div>
+            </div>
+            <div class="em-section">
+                <h4>演练进行中</h4>
+                <div id="emergency-active-drill"></div>
+            </div>
+            <div class="em-section">
+                <h4>演练记录</h4>
+                <div id="emergency-drill-records"></div>
+            </div>
+        </div>
+    </div>
     <div id="toolbar">
         <button id="btn-optimize" class="btn-primary">优化调控</button>
+        <button id="btn-prediction" class="btn-secondary">衰减预测</button>
+        <button id="btn-maintenance" class="btn-secondary">预测维护</button>
+        <button id="btn-power" class="btn-secondary">发电联动</button>
+        <button id="btn-emergency" class="btn-secondary btn-emergency">应急演练</button>
         <button id="btn-alerts" class="btn-secondary">告警列表</button>
     </div>
     <script src="/js/pipe_network.js"></script>
     <script src="/js/borehole_detail.js"></script>
+    <script src="/js/borehole_tuner_panel.js"></script>
+    <script src="/js/pump_predictor_panel.js"></script>
+    <script src="/js/gas_power_linker_panel.js"></script>
+    <script src="/js/emergency_simulator_panel.js"></script>
+    <script src="/js/power_dashboard.js"></script>
+    <script src="/js/emergency_panel.js"></script>
     <script src="/js/app.js"></script>
 </body>
 </html>

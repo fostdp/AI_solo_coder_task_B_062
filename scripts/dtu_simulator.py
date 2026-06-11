@@ -122,6 +122,79 @@ def env_int(key, default):
     return default
 
 
+class PumpHealthSimulator:
+    def __init__(self, api_base, num_pumps=3, interval=60):
+        self.api_base = api_base
+        self.num_pumps = num_pumps
+        self.interval = interval
+        self.states = {}
+        for i in range(1, num_pumps + 1):
+            self.states[i] = {
+                "base_vib_x": random.uniform(1.0, 3.0),
+                "base_vib_y": random.uniform(1.0, 3.0),
+                "base_vib_z": random.uniform(1.0, 3.0),
+                "base_bearing_temp": random.uniform(40, 60),
+                "base_motor_temp": random.uniform(50, 70),
+                "base_cooling_temp": random.uniform(18, 28),
+                "base_oil_pressure": random.uniform(0.3, 0.5),
+                "vib_trend": random.uniform(-0.02, 0.05),
+                "temp_trend": random.uniform(0, 0.1),
+            }
+
+    def generate_reading(self, pump_id):
+        s = self.states[pump_id]
+        vib_x = s["base_vib_x"] + s["vib_trend"] * random.uniform(0, 5) + random.gauss(0, 0.3)
+        vib_y = s["base_vib_y"] + s["vib_trend"] * random.uniform(0, 5) + random.gauss(0, 0.3)
+        vib_z = s["base_vib_z"] + s["vib_trend"] * random.uniform(0, 5) + random.gauss(0, 0.3)
+        bearing_temp = s["base_bearing_temp"] + s["temp_trend"] * random.uniform(0, 3) + random.gauss(0, 1.0)
+        motor_temp = s["base_motor_temp"] + s["temp_trend"] * random.uniform(0, 4) + random.gauss(0, 1.5)
+        cooling_temp = s["base_cooling_temp"] + random.gauss(0, 0.5)
+        oil_pressure = s["base_oil_pressure"] + random.gauss(0, 0.02)
+        vib_x = max(0.1, min(8.0, vib_x))
+        vib_y = max(0.1, min(8.0, vib_y))
+        vib_z = max(0.1, min(8.0, vib_z))
+        bearing_temp = max(30, min(95, bearing_temp))
+        motor_temp = max(35, min(110, motor_temp))
+        cooling_temp = max(10, min(45, cooling_temp))
+        oil_pressure = max(0.1, min(0.8, oil_pressure))
+        s["base_vib_x"] = vib_x * 0.02 + s["base_vib_x"] * 0.98
+        s["base_vib_y"] = vib_y * 0.02 + s["base_vib_y"] * 0.98
+        s["base_vib_z"] = vib_z * 0.02 + s["base_vib_z"] * 0.98
+        s["base_bearing_temp"] = bearing_temp * 0.02 + s["base_bearing_temp"] * 0.98
+        s["base_motor_temp"] = motor_temp * 0.02 + s["base_motor_temp"] * 0.98
+        return {
+            "pump_station_id": pump_id,
+            "vibration_x": round(vib_x, 3),
+            "vibration_y": round(vib_y, 3),
+            "vibration_z": round(vib_z, 3),
+            "bearing_temperature": round(bearing_temp, 2),
+            "motor_temperature": round(motor_temp, 2),
+            "cooling_water_temperature": round(cooling_temp, 2),
+            "oil_pressure": round(oil_pressure, 3),
+        }
+
+    def send_reading(self, reading):
+        url = self.api_base + "/api/data/pump-health"
+        try:
+            resp = requests.post(url, json=reading, timeout=5)
+            if resp.status_code not in (200, 201):
+                print(f"  WARN: pump health API status {resp.status_code}")
+        except requests.RequestException as e:
+            print(f"  ERR: pump health - {e}")
+
+    def run(self):
+        print(f"Pump Health Simulator started: {self.num_pumps} pumps, interval {self.interval}s")
+        while True:
+            start = time.time()
+            for i in range(1, self.num_pumps + 1):
+                reading = self.generate_reading(i)
+                self.send_reading(reading)
+            elapsed = time.time() - start
+            print(f"Sent {self.num_pumps} pump health readings in {elapsed:.1f}s")
+            wait = max(1, self.interval - elapsed)
+            time.sleep(wait)
+
+
 def main():
     parser = argparse.ArgumentParser(description="4G DTU Borehole Data Simulator")
     parser.add_argument("--api", default=os.environ.get("API_BASE", "http://localhost:8080"),
@@ -130,6 +203,8 @@ def main():
                         help="Number of boreholes")
     parser.add_argument("--interval", type=int, default=env_int("INTERVAL", 120),
                         help="Reporting interval in seconds")
+    parser.add_argument("--pump-health-interval", type=int, default=env_int("PUMP_HEALTH_INTERVAL", 60),
+                        help="Pump health reporting interval in seconds")
     parser.add_argument("--conc-min", type=float, default=env_float("CONC_MIN", 8.0),
                         help="Minimum base gas concentration (%)")
     parser.add_argument("--conc-max", type=float, default=env_float("CONC_MAX", 65.0),
@@ -156,6 +231,14 @@ def main():
         noise_conc=args.noise_conc,
         noise_flow=args.noise_flow,
     )
+    pump_sim = PumpHealthSimulator(
+        api_base=args.api,
+        num_pumps=3,
+        interval=args.pump_health_interval,
+    )
+    import threading
+    pump_thread = threading.Thread(target=pump_sim.run, daemon=True)
+    pump_thread.start()
     try:
         sim.run()
     except KeyboardInterrupt:

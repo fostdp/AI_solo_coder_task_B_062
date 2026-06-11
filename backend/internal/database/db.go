@@ -336,3 +336,124 @@ func (db *DB) UpdatePumpPressure(ctx context.Context, id int, negativePressure f
 	)
 	return err
 }
+
+func (db *DB) StoreBoreholePrediction(ctx context.Context, boreholeID int, decayRate, daysToLow, currentConc, predictedConc7d, pressureRealloc float64, recommendation string) error {
+	_, err := db.Pool.Exec(ctx,
+		"INSERT INTO borehole_predictions (borehole_id, decay_rate, predicted_days_to_low, current_concentration, predicted_concentration_7d, pressure_reallocated, recommendation, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())",
+		boreholeID, decayRate, daysToLow, currentConc, predictedConc7d, pressureRealloc, recommendation,
+	)
+	return err
+}
+
+func (db *DB) GetBoreholePredictions(ctx context.Context) ([]models.BoreholePrediction, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT bp.id, bp.borehole_id, b.name, bp.decay_rate, bp.predicted_days_to_low,
+			bp.current_concentration, bp.predicted_concentration_7d, bp.pressure_reallocated,
+			bp.recommendation, bp.created_at
+		FROM borehole_predictions bp
+		JOIN boreholes b ON bp.borehole_id = b.id
+		WHERE bp.created_at >= NOW() - INTERVAL '1 hour'
+		ORDER BY bp.predicted_days_to_low ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []models.BoreholePrediction
+	for rows.Next() {
+		var p models.BoreholePrediction
+		if err := rows.Scan(&p.ID, &p.BoreholeID, &p.BoreholeName, &p.DecayRate, &p.PredictedDaysToLow,
+			&p.CurrentConcentration, &p.PredictedConcentration7d, &p.PressureReallocated,
+			&p.Recommendation, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+func (db *DB) StorePumpHealthData(ctx context.Context, data models.PumpHealthData) error {
+	_, err := db.Pool.Exec(ctx,
+		"INSERT INTO pump_health_data (pump_station_id, vibration_x, vibration_y, vibration_z, bearing_temperature, motor_temperature, cooling_water_temperature, oil_pressure, recorded_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		data.PumpStationID, data.VibrationX, data.VibrationY, data.VibrationZ,
+		data.BearingTemperature, data.MotorTemperature, data.CoolingWaterTemperature, data.OilPressure, data.RecordedAt,
+	)
+	return err
+}
+
+func (db *DB) GetRULPredictions(ctx context.Context) ([]models.PumpRULPrediction, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT rp.id, rp.pump_station_id, ps.name, rp.component_name, rp.health_score,
+			rp.remaining_useful_life_hours, rp.risk_level, rp.maintenance_urgency,
+			rp.features, rp.recommendation, rp.created_at
+		FROM pump_rul_predictions rp
+		JOIN pump_stations ps ON rp.pump_station_id = ps.id
+		WHERE rp.created_at >= NOW() - INTERVAL '1 hour'
+		ORDER BY rp.maintenance_urgency DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []models.PumpRULPrediction
+	for rows.Next() {
+		var p models.PumpRULPrediction
+		if err := rows.Scan(&p.ID, &p.PumpStationID, &p.PumpStationName, &p.ComponentName, &p.HealthScore,
+			&p.RemainingUsefulLifeHours, &p.RiskLevel, &p.MaintenanceUrgency,
+			&p.Features, &p.Recommendation, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+func (db *DB) GetGasPowerStations(ctx context.Context) ([]models.GasPowerStation, error) {
+	rows, err := db.Pool.Query(ctx, "SELECT id, name, pump_station_id, ST_X(geom), ST_Y(geom), rated_power_kw, min_concentration, efficiency, status FROM gas_power_stations ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []models.GasPowerStation
+	for rows.Next() {
+		var s models.GasPowerStation
+		if err := rows.Scan(&s.ID, &s.Name, &s.PumpStationID, &s.Lng, &s.Lat, &s.RatedPowerKW, &s.MinConcentration, &s.Efficiency, &s.Status); err != nil {
+			return nil, err
+		}
+		result = append(result, s)
+	}
+	return result, rows.Err()
+}
+
+func (db *DB) GetPowerSummary(ctx context.Context) (*models.GasPowerSummary, error) {
+	var summary models.GasPowerSummary
+	err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(current_power_kw), 0), COALESCE(SUM(daily_energy_kwh), 0),
+			COALESCE(SUM(available_gas_flow), 0), COALESCE(AVG(available_gas_concentration), 0)
+		FROM gas_power_data WHERE recorded_at >= NOW() - INTERVAL '1 hour'
+	`).Scan(&summary.TotalCurrentPowerKW, &summary.TotalDailyEnergyKWh, &summary.TotalAvailableFlow, &summary.AvgConcentration)
+	if err != nil {
+		return nil, err
+	}
+	stations, err := db.GetGasPowerStations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range stations {
+		var currentPower, dailyEnergy float64
+		db.Pool.QueryRow(ctx, `
+			SELECT COALESCE(current_power_kw, 0), COALESCE(daily_energy_kwh, 0)
+			FROM gas_power_data WHERE power_station_id = $1 ORDER BY recorded_at DESC LIMIT 1
+		`, s.ID).Scan(&currentPower, &dailyEnergy)
+		ratio := 0.0
+		if s.RatedPowerKW > 0 {
+			ratio = currentPower / s.RatedPowerKW
+		}
+		summary.Stations = append(summary.Stations, models.PowerStationStatus{
+			ID: s.ID, Name: s.Name, RatedPowerKW: s.RatedPowerKW,
+			CurrentPowerKW: currentPower, DailyEnergyKWh: dailyEnergy,
+			UtilizationRatio: ratio, Status: s.Status,
+		})
+	}
+	return &summary, nil
+}
